@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+: "${FERIX_URL:?set FERIX_URL to the Ferix base URL}"
+: "${FERIX_UPLOAD_TOKEN:?set FERIX_UPLOAD_TOKEN for authenticated publishing}"
+[ -n "${OUT_PATHS:-}" ] || exit 0
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+
+# Materialize exactly this build's outputs as a standard local binary cache.
+cache="$tmp/cache"
+mkdir -p "$cache"
+# shellcheck disable=SC2086 # OUT_PATHS is the space-separated list supplied by Nix.
+nix copy --to "file://$cache" $OUT_PATHS
+
+find "$cache" -type f \( -name '*.narinfo' -o -name '*.nar' -o -name '*.nar.*' \) -print | while IFS= read -r file; do
+  key="${file#"$cache"/}"
+  curl --fail --silent --show-error --retry 3 \
+    -H "Authorization: Bearer $FERIX_UPLOAD_TOKEN" \
+    --upload-file "$file" "$FERIX_URL/upload/$key"
+done
